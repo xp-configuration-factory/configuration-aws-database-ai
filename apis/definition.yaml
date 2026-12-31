@@ -12,6 +12,22 @@ spec:
     - name: v1alpha1
       served: true
       referenceable: true
+      additionalPrinterColumns:
+        - name: ENGINE
+          type: string
+          jsonPath: .spec.parameters.engine
+        - name: VERSION
+          type: string
+          jsonPath: .spec.parameters.engineVersion
+        - name: CLASS
+          type: string
+          jsonPath: .spec.parameters.instanceClass
+        - name: REGION
+          type: string
+          jsonPath: .spec.parameters.region
+        - name: STORAGE-GB
+          type: integer
+          jsonPath: .spec.parameters.storageGB
       schema:
         openAPIV3Schema:
           type: object
