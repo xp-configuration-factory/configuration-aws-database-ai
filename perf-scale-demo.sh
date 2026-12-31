@@ -17,6 +17,13 @@ XR_NAME="${1:-rds-metrics-database-ai-mysql}"
 XR_NAMESPACE="${2:-database-team}"
 SECRET_NAME="${XR_NAME}-connection"
 
+# Prints the class of the RDS instance. Fails when it can't be read or is empty
+instance_class() {
+    local class
+    class=$(kubectl get instance.rds.aws.m.upbound.io -n "${XR_NAMESPACE}" -l "crossplane.io/composite=${XR_NAME}" -o jsonpath='{.items[0].spec.forProvider.instanceClass}') || return 1
+    [[ -n "$class" ]] && echo "$class"
+}
+
 echo "🎯 Target: SQLInstance/${XR_NAME} in namespace ${XR_NAMESPACE}"
 echo "🔍 Reading connection details from secret ${SECRET_NAME}..."
 
@@ -33,6 +40,13 @@ if [[ -z "$DB_ENDPOINT" ]] || [[ -z "$DB_USER" ]] || [[ -z "$DB_PASS" ]]; then
 fi
 
 echo "✅ Connected to: ${DB_ENDPOINT}:${DB_PORT}"
+
+# The class before the load, which a scaling is measured against
+if ! START_CLASS=$(instance_class); then
+    echo "❌ Failed to read the instance class of SQLInstance ${XR_NAME} in namespace ${XR_NAMESPACE}"
+    exit 1
+fi
+echo "💾 Instance before the load: ${START_CLASS}"
 echo ""
 echo "🚀 Starting DEMO load test (optimized for speed)..."
 
@@ -68,17 +82,17 @@ for i in {1..15}; do
     echo "🔥 CPU: ${CPU}% (threshold: 60% for scale-up)"
 
     # Instance class
-    CLASS=$(kubectl get instance.rds.aws.m.upbound.io -n ${XR_NAMESPACE} -l crossplane.io/composite=${XR_NAME} -o jsonpath='{.items[0].spec.forProvider.instanceClass}' 2>/dev/null || echo "unknown")
+    CLASS=$(instance_class 2>/dev/null || echo "unknown")
     echo "💾 Instance: $CLASS"
 
     # Scaling decision
     LAST_DECISION=$(kubectl get sqlinstance -n ${XR_NAMESPACE} ${XR_NAME} -o jsonpath='{.metadata.annotations.intelligent-scaling/last-scaled-decision}' 2>/dev/null || echo "no decision yet...")
     echo "🤖 Decision: ${LAST_DECISION:0:100}..."
 
-    # Check if scaling happened
-    if [[ "$CLASS" != "db.t3.micro" ]]; then
+    # Check if scaling happened. A class that can't be read is not a scaling
+    if [[ "$CLASS" != "unknown" && "$CLASS" != "$START_CLASS" ]]; then
         echo ""
-        echo "🎉 SCALING SUCCESSFUL! Instance upgraded to $CLASS"
+        echo "🎉 SCALING SUCCESSFUL! Instance class changed from $START_CLASS to $CLASS"
         break
     fi
 

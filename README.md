@@ -240,7 +240,7 @@ To pay less, change `schedule` in `operations/rds-intelligent-scaling-cron/opera
 
 Two scripts show the scaling at work, by default with the MariaDB example, `rds-metrics-database-ai-mysql` in `database-team`. Both use the current kubectl context.
 
-`perf-scale-demo.sh` puts load on the database. It needs `kubectl` and `mysqlslap`, a MariaDB database that your machine can reach, and the class `db.t3.micro` to start from:
+`perf-scale-demo.sh` puts load on the database. It needs `kubectl` and `mysqlslap`, and a MariaDB database that your machine can reach. The database can start on any class, but the operation scales up to `db.t3.large` at most:
 
 ```bash
 # The MariaDB example
@@ -250,9 +250,10 @@ Two scripts show the scaling at work, by default with the MariaDB example, `rds-
 ./perf-scale-demo.sh my-intelligent-db database-team
 ```
 
-- It reads the connection details from the connection Secret and starts `mysqlslap` with 50 concurrent clients that run `BENCHMARK` queries.
+- It reads the connection details from the connection Secret and the instance class from the RDS `Instance`. When it can't read one of them, it stops before it puts any load on the database.
+- It starts `mysqlslap` with 50 concurrent clients that run `BENCHMARK` queries.
 - Every 20 seconds it prints the CPU utilization, the instance class and the last decision.
-- It stops as soon as the class is no longer `db.t3.micro`, or after 5 minutes. The metrics cover 5 minutes, so the scaling can come later than that: run it again.
+- It stops as soon as the class differs from the one at the start, up or down, or after 5 minutes. A class that can't be read in between is shown as `unknown` and doesn't count as a scaling. The metrics cover 5 minutes, so the scaling can come later than that: run it again.
 - At the end it stops every `mysqlslap` process on your machine.
 
 `simple-demo-scaling-monitor.sh` prints the CPU utilization, free memory, connections, instance class and all `intelligent-scaling/*` annotations until you press Ctrl+C. It needs `kubectl` and `yq`:
