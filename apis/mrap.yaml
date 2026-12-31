@@ -1,0 +1,10 @@
+# The managed resource types the SQLInstance composition creates. Crossplane
+# accepts this kind in a configuration package from v2.0.3 on.
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: configuration-aws-database-ai
+spec:
+  activate:
+  - instances.rds.aws.m.upbound.io
+  - subnetgroups.rds.aws.m.upbound.io
