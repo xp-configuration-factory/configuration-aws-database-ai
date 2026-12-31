@@ -21,10 +21,20 @@ spec:
               properties:
                 parameters:
                   type: object
+                  description: >-
+                    Settings of the database instance. The instance's identifier in AWS is the name of the SQLInstance.
+                    The name therefore has to follow the RDS rules for identifiers (1 to 63 letters, digits and hyphens,
+                    starting with a letter, without a hyphen at the end or two in a row), and it has to be unique per AWS
+                    account and region, also across namespaces. The connection details are in the Secret
+                    "<name>-connection" in the namespace of the SQLInstance, under the keys endpoint, host, port, username
+                    and password. The Secret exists earlier, but is complete only once the SQLInstance is Ready.
                   properties:
                     region:
                       type: string
-                      description: Region is the region you'd like your resource to be created in.
+                      description: >-
+                        AWS region the database is created in, for example us-west-2. The performance metrics are read in
+                        us-west-2 only: a database in another region works, but gets no metrics, so the scaling operation
+                        has nothing to scale it by.
                     managementPolicies:
                       description: ManagementPolicies for the RDS resources. Defaults to ["*"] which includes all operations (Create, Observe, Update, Delete, LateInitialize). To orphan resources on deletion, use ["Create", "Observe", "Update", "LateInitialize"].
                       type: array
@@ -53,26 +63,37 @@ spec:
                       description: This RDS Instance engine version, see https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_CreateDBInstance.html for possible values.
                     storageGB:
                       type: integer
+                      description: Storage allocated to the database instance, in GiB.
                     instanceClass:
                       type: string
-                      description: The instance class for the RDS instance, such as db.t3.micro, db.t3.small, etc.
+                      description: >-
+                        Instance class of the RDS instance, for example db.t3.micro. On an SQLInstance with the label
+                        "scale: me" in the namespace database-team, the package's scaling operation changes this field, up or
+                        down between db.t3.micro and db.t3.large. The operation handles a single SQLInstance: when more than
+                        one matches, it fails and scales none of them.
                       default: "db.t3.micro"
                     passwordSecretRef:
                       type: object
-                      description: "A reference to the Secret object containing database password. In v2, namespace is inferred from the resource namespace."
+                      description: "A reference to the Secret object containing the database password. The Secret is read from the namespace of the SQLInstance."
                       properties:
                         namespace:
                           type: string
-                          description: "Deprecated in v2 - namespace is now inferred from resource namespace"
+                          description: "Ignored. The Secret is always read from the namespace of the SQLInstance, whatever this field says."
                         name:
                           type: string
+                          description: Name of the Secret that holds the database password, in the namespace of the SQLInstance.
                         key:
                           type: string
+                          description: Key within the Secret whose value is the database password.
                       required:
                         - name
                         - key
                     autoGeneratePassword:
                       type: boolean
+                      description: >-
+                        With true, a master password is generated and written to the Secret in passwordSecretRef, which is
+                        created if it doesn't exist. A password that the Secret already holds under the key is kept and used.
+                        With false or without a value, the Secret has to exist and hold the password.
                     publiclyAccessible:
                       type: boolean
                       description: Whether the database should be publicly accessible from the internet
@@ -100,11 +121,19 @@ spec:
               properties:
                 performanceMetrics:
                   type: object
-                  description: Performance metrics from CloudWatch for this RDS instance
+                  description: >-
+                    CloudWatch metrics of the database instance, read in us-west-2 whatever the region of the database.
+                    databaseName is the identifier the metrics were looked up by, region the region they were read in and
+                    timestamp the time of the lookup. metrics has one entry per metric, for example CPUUtilization, with its
+                    value, unit and timestamp; a metric that CloudWatch returned no data for is missing.
                   x-kubernetes-preserve-unknown-fields: true
                 claudeDecision:
                   type: object
-                  description: AI-driven scaling decision analysis from Claude
+                  description: >-
+                    Not written by this package, which leaves it empty. The scaling operation records its reasoning in
+                    annotations of the SQLInstance: intelligent-scaling/last-scaled-decision has the reasoning of the last
+                    decision, intelligent-scaling/last-scaled the time of the last scaling and
+                    intelligent-scaling/last-analyzed the time of the last analysis that changed nothing.
                   properties:
                     reasoning:
                       type: string
