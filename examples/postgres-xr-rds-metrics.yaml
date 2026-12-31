@@ -2,9 +2,10 @@ apiVersion: aws.platform.upbound.io/v1alpha1
 kind: SQLInstance
 metadata:
   name: rds-metrics-database-ai-postgres
-  namespace: default
-  labels:
-    scale: me
+  namespace: database-team
+  # Without the label "scale: me", which the MariaDB example has: the scaling operation handles a single
+  # SQLInstance. When more than one in this namespace has the label, it fails and scales none of them. To have
+  # this one scaled, set the label here and remove it from the other.
 spec:
   crossplane:
     compositionSelector:
@@ -16,6 +17,7 @@ spec:
     engineVersion: "18"
     storageGB: 5
     instanceClass: db.t3.micro
+    autoGeneratePassword: true
     passwordSecretRef:
       name: psqlsecret
       key: password

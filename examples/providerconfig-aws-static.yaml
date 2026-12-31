@@ -1,4 +1,7 @@
 ---
+# An alternative to providerconfig-aws-oidc.yaml, with the same name: apply one of the two.
+# It reads the Secret below, an AWS credentials file under the key "credentials". To create it:
+#   kubectl create secret generic aws-creds -n database-team --from-file=credentials=$HOME/.aws/credentials
 apiVersion: aws.m.upbound.io/v1beta1
 kind: ProviderConfig
 metadata:

@@ -65,34 +65,37 @@ func testMySQL() metav1alpha1.CompositionTest {
 
 func testPostgres() metav1alpha1.CompositionTest {
 	want := database{
-		name:               "rds-metrics-database-ai-postgres",
-		namespace:          "default",
-		region:             "us-west-2",
-		engine:             "postgres",
-		engineVersion:      "18",
-		instanceClass:      "db.t3.micro",
-		storageGB:          5,
-		passwordSecretName: "psqlsecret",
-		passwordSecretKey:  "password",
-		networkID:          "rds-metrics-database-ai-scale",
-		providerConfigName: "default",
-		managementPolicies: []string{"*"},
+		name:                 "rds-metrics-database-ai-postgres",
+		namespace:            "database-team",
+		region:               "us-west-2",
+		engine:               "postgres",
+		engineVersion:        "18",
+		instanceClass:        "db.t3.micro",
+		storageGB:            5,
+		autoGeneratePassword: ptr.To(true),
+		passwordSecretName:   "psqlsecret",
+		passwordSecretKey:    "password",
+		networkID:            "rds-metrics-database-ai-scale",
+		providerConfigName:   "default",
+		managementPolicies:   []string{"*"},
 	}
 	return exampleTest("test-postgres", "examples/postgres-xr-rds-metrics.yaml", want.expectations(map[string]any{
-		"engine":             "postgres",
-		"engineVersion":      "18",
-		"instanceClass":      "db.t3.micro",
-		"managementPolicies": []any{"*"},
-		"networkRef":         map[string]any{"id": "rds-metrics-database-ai-scale"},
-		"passwordSecretRef":  map[string]any{"name": "psqlsecret", "key": "password"},
-		"providerConfigName": "default",
-		"publiclyAccessible": false,
-		"region":             "us-west-2",
-		"storageGB":          5,
+		"autoGeneratePassword": true,
+		"engine":               "postgres",
+		"engineVersion":        "18",
+		"instanceClass":        "db.t3.micro",
+		"managementPolicies":   []any{"*"},
+		"networkRef":           map[string]any{"id": "rds-metrics-database-ai-scale"},
+		"passwordSecretRef":    map[string]any{"name": "psqlsecret", "key": "password"},
+		"providerConfigName":   "default",
+		"publiclyAccessible":   false,
+		"region":               "us-west-2",
+		"storageGB":            5,
 	}))
 }
 
-// testDefaults sets only what the API requires.
+// testDefaults sets only what the API requires. autoGeneratePassword has no default: without it in the
+// SQLInstance, the instance doesn't have the field either.
 func testDefaults() metav1alpha1.CompositionTest {
 	want := database{
 		name:               "plain",
