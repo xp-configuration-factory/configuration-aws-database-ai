@@ -30,24 +30,26 @@ spec:
     kind: Function
     package: xpkg.upbound.io/upbound/function-rds-metrics
     version: v0.8.0
-  description: AI-powered Crossplane configuration for AWS RDS with intelligent scaling.
-    Automatically analyzes CloudWatch metrics and makes data-driven scaling decisions
-    using Claude AI. Includes Crossplane Operations for scheduled scaling with full
-    audit trails and rate limiting.
+  description: Amazon RDS databases (PostgreSQL or MariaDB) with their CloudWatch
+    metrics in the status, and experimental scaling by AI. A Crossplane CronOperation
+    asks an Anthropic Claude model every minute whether one labelled database needs
+    another instance class, and applies the answer.
   license: Apache-2.0
   maintainer: Upbound <support@upbound.io>
   readme: |
-    This configuration provides **AI-powered intelligent scaling** for AWS RDS databases using Crossplane. It combines deterministic Crossplane control plane reconciliation with automated scaling decisions powered by Claude AI.
+    This configuration creates **Amazon RDS databases** (PostgreSQL or MariaDB) with Crossplane, shows their CloudWatch metrics in the `SQLInstance`'s status, and can let an Anthropic Claude model change the instance class of a database.
 
     **Key Features**:
-    - **Intelligent Scaling**: AI analyzes CloudWatch metrics (CPU, memory, IOPS, connections) to make scaling decisions
-    - **Crossplane Operations**: Scheduled scaling via CronOperation with configurable intervals and cooldown periods
-    - **Full Audit Trail**: All scaling decisions captured in resource annotations with complete reasoning
-    - **Multi-Engine Support**: PostgreSQL and MariaDB with configurable versions and instance classes
-    - **Cost-Effective**: Highly efficient AI model reduces operational costs while maintaining performance
+    - **Databases**: PostgreSQL and MariaDB with configurable versions, storage and instance classes
+    - **Metrics**: CPU utilization, free memory, connections, free storage and IOPS from CloudWatch, for databases in `us-west-2`
+    - **AI Scaling (experimental)**: A CronOperation asks the model every minute. From CPU utilization, free memory and connections it decides whether to scale up or down, between `db.t3.micro` and `db.t3.large`
+    - **Opt-in**: It scales one database, the only `SQLInstance` with the label `scale: me` in the namespace `database-team`, and only once you add your Anthropic API key
+    - **Visible Reasoning**: The reasoning of the last decision is in an annotation of the `SQLInstance`; each decision replaces the one before
 
-    **Pipeline**: `RDS Instance → CloudWatch Metrics → Metrics Collection → AI Analysis → Scaling Actions`
+    The thresholds, the range of classes and the pause of 5 minutes between two scalings are instructions in the model's prompt; no code enforces them. Each run is a call to Anthropic's paid API.
 
-    For detailed setup, performance testing scripts, and customization options, visit [the GitHub repository](https://github.com/upbound/configuration-aws-database-ai).
+    **Pipeline**: `RDS Instance → CloudWatch Metrics → SQLInstance Status → AI Analysis → Instance Class`
+
+    For the prerequisites, the costs and a load test, visit [the GitHub repository](https://github.com/upbound/configuration-aws-database-ai).
   repository: xpkg.upbound.io/upbound/configuration-aws-database-ai
   source: github.com/upbound/configuration-aws-database-ai

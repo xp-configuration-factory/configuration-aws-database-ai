@@ -238,7 +238,7 @@ To pay less, change `schedule` in `operations/rds-intelligent-scaling-cron/opera
 
 ## Load test
 
-Two scripts show the scaling at work, by default with the MariaDB example, `rds-metrics-database-ai-mysql` in `database-team`.
+Two scripts show the scaling at work, by default with the MariaDB example, `rds-metrics-database-ai-mysql` in `database-team`. Both use the current kubectl context.
 
 `perf-scale-demo.sh` puts load on the database. It needs `kubectl` and `mysqlslap`, a MariaDB database that your machine can reach, and the class `db.t3.micro` to start from:
 
@@ -255,7 +255,7 @@ Two scripts show the scaling at work, by default with the MariaDB example, `rds-
 - It stops as soon as the class is no longer `db.t3.micro`, or after 5 minutes. The metrics cover 5 minutes, so the scaling can come later than that: run it again.
 - At the end it stops every `mysqlslap` process on your machine.
 
-`simple-demo-scaling-monitor.sh` prints the CPU utilization, free memory, connections, instance class and all `intelligent-scaling/*` annotations until you press Ctrl+C. It needs `kubectl` and `yq`, and reads from the kubectl context named `upbound`; if yours has another name, change `CONTEXT` in the script:
+`simple-demo-scaling-monitor.sh` prints the CPU utilization, free memory, connections, instance class and all `intelligent-scaling/*` annotations until you press Ctrl+C. It needs `kubectl` and `yq`:
 
 ```bash
 # The MariaDB example, every 45 seconds

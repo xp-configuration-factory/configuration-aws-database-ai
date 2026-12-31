@@ -7,7 +7,10 @@
 # Examples:
 #   ./perf-scale-demo.sh                                    # Uses defaults
 #   ./perf-scale-demo.sh rds-metrics-database-ai-mysql      # Custom XR name
-#   ./perf-scale-demo.sh my-db default                      # Custom XR and namespace
+#   ./perf-scale-demo.sh my-intelligent-db database-team    # Custom XR and namespace
+#
+# Reads from the current kubectl context. The CronOperation scales only in the
+# namespace database-team, and only the one SQLInstance with the label scale: me.
 
 # Configuration
 XR_NAME="${1:-rds-metrics-database-ai-mysql}"
@@ -50,7 +53,7 @@ echo ""
 echo "⏱️  Load test running... Expected timeline:"
 echo "   - 30-60 seconds: CPU should hit 50%+"
 echo "   - 1-2 minutes: CloudWatch metrics update"
-echo "   - Next CronOperation run (every 2 minutes): Claude analysis and scaling decision"
+echo "   - Next CronOperation run (every minute): Claude analysis and scaling decision"
 echo "   - 5-10 minutes: Instance scaling completion"
 
 # Real-time monitoring
