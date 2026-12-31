@@ -233,6 +233,7 @@ func TestResources(t *testing.T) {
 	}
 }
 
+// The Secret has a key only for what the observed instance has a value for.
 func TestConnectionSecret(t *testing.T) {
 	cases := map[string]struct {
 		instance map[string]any
@@ -260,11 +261,40 @@ func TestConnectionSecret(t *testing.T) {
 		},
 		"NoStatus": {
 			instance: map[string]any{"spec": map[string]any{"forProvider": map[string]any{"username": "observed-user"}}},
-			want:     map[string]string{"endpoint": "", "host": "", "port": "3306", "username": "observed-user", "password": ""},
+			want:     map[string]string{"username": "observed-user"},
 		},
 		"Nothing": {
 			instance: map[string]any{},
-			want:     map[string]string{"endpoint": "", "host": "", "port": "3306", "username": "", "password": ""},
+			want:     nil,
+		},
+		"EmptyValues": {
+			instance: map[string]any{
+				"spec":   map[string]any{"forProvider": map[string]any{"username": ""}},
+				"status": map[string]any{"atProvider": map[string]any{"endpoint": "", "address": "", "port": 0}},
+			},
+			details: map[string][]byte{"password": {}},
+			want:    nil,
+		},
+		"NoPassword": {
+			instance: map[string]any{
+				"spec": map[string]any{"forProvider": map[string]any{"username": "observed-user"}},
+				"status": map[string]any{"atProvider": map[string]any{
+					"endpoint": "orders.example.org:3307",
+					"address":  "orders.example.org",
+					"port":     3307,
+				}},
+			},
+			want: map[string]string{
+				"endpoint": "orders.example.org:3307",
+				"host":     "orders.example.org",
+				"port":     "3307",
+				"username": "observed-user",
+			},
+		},
+		"OnlyPassword": {
+			instance: map[string]any{},
+			details:  map[string][]byte{"password": []byte("secret")},
+			want:     map[string]string{"password": "secret"},
 		},
 	}
 	for name, tc := range cases {

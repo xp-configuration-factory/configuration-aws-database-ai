@@ -12,11 +12,11 @@ const (
 )
 
 // observedSQLInstance refers to an instance and a subnet group that exist already.
-func observedSQLInstance(name string) map[string]any {
+func observedSQLInstance(name, engine, engineVersion string) map[string]any {
 	xr := sqlInstance(name, observedNamespace, map[string]any{
 		"region":            "eu-west-1",
-		"engine":            "postgres",
-		"engineVersion":     "17",
+		"engine":            engine,
+		"engineVersion":     engineVersion,
 		"storageGB":         20,
 		"networkRef":        map[string]any{"id": "network-observed"},
 		"passwordSecretRef": map[string]any{"name": "observed-password", "key": "password"},

@@ -13,8 +13,8 @@ import (
 
 // connectionSecret is the Secret with what a workload needs to connect. Its
 // name, "<SQLInstance name>-connection", and its keys are part of this
-// configuration's interface. It exists from the start, without data until the
-// instance is observed.
+// configuration's interface. It exists from the start and gets each key once the
+// observed instance has its value.
 type connectionSecret struct{ noValidate }
 
 func (connectionSecret) Build(in *input) (built, error) {
@@ -39,21 +39,28 @@ func (connectionSecret) Build(in *input) (built, error) {
 	return built{resources: resources}, nil
 }
 
-// secretData is the data of the Secret. The values are plain here: converting
-// the model to JSON encodes them.
+// secretData is the data of the Secret. It has a key only for what the instance
+// has a value for: a container that refers to a missing key waits for it, while
+// one that gets an empty value starts with it. The values are plain here:
+// converting the model to JSON encodes them.
 func (c *connection) secretData() map[string][]byte {
+	data := map[string][]byte{}
 	if c == nil {
-		return map[string][]byte{}
+		return data
 	}
-	port := c.port
-	if port == 0 {
-		port = 3306
+	values := map[string]string{
+		"endpoint": c.endpoint,
+		"host":     c.host,
+		"username": c.username,
+		"password": c.password,
 	}
-	return map[string][]byte{
-		"endpoint": []byte(c.endpoint),
-		"host":     []byte(c.host),
-		"port":     []byte(strconv.FormatInt(port, 10)),
-		"username": []byte(c.username),
-		"password": []byte(c.password),
+	if c.port != 0 {
+		values["port"] = strconv.FormatInt(c.port, 10)
 	}
+	for key, value := range values {
+		if value != "" {
+			data[key] = []byte(value)
+		}
+	}
+	return data
 }

@@ -19,7 +19,8 @@ func main() {
 		testDefaults(),
 		testParameters(),
 		testEmptyValues(),
-		testConnectionSecretUnpublished(),
+		testConnectionSecretUnpublished("postgres", "17"),
+		testConnectionSecretUnpublished("mariadb", "11.4"),
 		testConnectionSecretPublished(),
 	}
 	out, err := yaml.Marshal(map[string]any{"items": tests})
@@ -176,17 +177,13 @@ func testEmptyValues() metav1alpha1.CompositionTest {
 	}), want.expectations(nil))
 }
 
-// testConnectionSecretUnpublished: the instance exists, but has no endpoint and no password yet.
-func testConnectionSecretUnpublished() metav1alpha1.CompositionTest {
-	test := inlineTest("test-connection-secret-unpublished", observedSQLInstance("unpublished"), []metav1alpha1.CompositionTestSpecAssertResourcesItem{
-		waiting(rendered("unpublished", observedNamespace, nil)),
-		connectionSecret("unpublished", observedNamespace, map[string][]byte{
-			"endpoint": []byte(""),
-			"host":     []byte(""),
-			"password": []byte(""),
-			"port":     []byte("3306"),
-			"username": []byte("observed-user"),
-		}),
+// testConnectionSecretUnpublished: the instance exists, but has no status and no connection details yet. The
+// Secret has no key for what is missing, whatever the engine.
+func testConnectionSecretUnpublished(engine, engineVersion string) metav1alpha1.CompositionTest {
+	name := "unpublished-" + engine
+	test := inlineTest("test-connection-secret-"+name, observedSQLInstance(name, engine, engineVersion), []metav1alpha1.CompositionTestSpecAssertResourcesItem{
+		waiting(rendered(name, observedNamespace, nil)),
+		connectionSecret(name, observedNamespace, map[string][]byte{"username": []byte("observed-user")}),
 	})
 	instance := observed("Instance", "rds-instance")
 	instance["spec"] = map[string]any{
@@ -203,13 +200,13 @@ func testConnectionSecretUnpublished() metav1alpha1.CompositionTest {
 func testConnectionSecretPublished() metav1alpha1.CompositionTest {
 	composite := rendered("published", observedNamespace, nil)
 	composite["status"].(map[string]any)[readyStatus] = "True"
-	test := inlineTest("test-connection-secret-published", observedSQLInstance("published"), []metav1alpha1.CompositionTestSpecAssertResourcesItem{
+	test := inlineTest("test-connection-secret-published", observedSQLInstance("published", "postgres", "17"), []metav1alpha1.CompositionTestSpecAssertResourcesItem{
 		composite,
 		connectionSecret("published", observedNamespace, map[string][]byte{
-			"endpoint": []byte("published.example.org:5433"),
+			"endpoint": []byte("published.example.org:5432"),
 			"host":     []byte("published.example.org"),
 			"password": []byte("observed-password-value"),
-			"port":     []byte("5433"),
+			"port":     []byte("5432"),
 			"username": []byte("observed-user"),
 		}),
 	})
@@ -224,8 +221,8 @@ func testConnectionSecretPublished() metav1alpha1.CompositionTest {
 		"conditions": readyConditions(),
 		"atProvider": map[string]any{
 			"address":  "published.example.org",
-			"endpoint": "published.example.org:5433",
-			"port":     5433,
+			"endpoint": "published.example.org:5432",
+			"port":     5432,
 		},
 	}
 	test.Spec.ExtraResources = &[]metav1alpha1.CompositionTestSpecExtraResourcesItem{
