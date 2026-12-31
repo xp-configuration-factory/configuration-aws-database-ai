@@ -1,6 +1,6 @@
-# AWS Database Configuration
+# AWS Database Configuration with AI-Driven Scaling
 
-This repository contains an Upbound project, tailored for users establishing their initial control plane with [Upbound](https://cloud.upbound.io). This configuration deploys fully managed AWS database instances.
+This repository contains an Upbound project, tailored for users establishing their initial control plane with [Upbound](https://cloud.upbound.io). It deploys Amazon RDS database instances (PostgreSQL or MariaDB), shows their CloudWatch metrics in the `SQLInstance`'s status, and can let an Anthropic Claude model change the size of a database.
 
 ## Overview
 
@@ -12,127 +12,100 @@ The core components of a custom API in [Upbound Project](https://docs.upbound.io
 
 In this specific configuration, the API contains:
 
-- **an [AWS Database](/apis/definition.yaml) custom resource type (v2 namespaced).**
+- **an [AWS Database](/apis/definition.yaml) custom resource type**, the namespaced `SQLInstance`.
 - **Composition:** Configured in [/apis/composition-rds-metrics.yaml](/apis/composition-rds-metrics.yaml)
-- **Embedded Function:** The Composition logic is encapsulated within [embedded function](/functions/sqlinstance/main.k)
-
-## Intelligent RDS Scaling with Crossplane Operations
-
-### Architecture
-**Pipeline Flow**: `RDS Instance → CloudWatch Metrics → Status → Operations (Scheduled AI Analysis)`
+- **Embedded Function:** The Composition logic is encapsulated within an [embedded function](/functions/sqlinstance/) written in Go
+- **Operation:** A [CronOperation](/operations/rds-intelligent-scaling-cron/operation.yaml) that scales a database
 
 ```
-┌─────────────────┐    ┌──────────────────┐
-│   RDS Instance  │    │ function-rds-    │
-│                 │───▶│    metrics       │───▶ status.performanceMetrics
-│ (CloudWatch)    │    │                  │
-└─────────────────┘    └──────────────────┘
+SQLInstance ──▶ composition
+                  1. embedded function     ──▶ RDS instance, subnet group, connection Secret
+                  2. function-rds-metrics  ──▶ status.performanceMetrics
+                  3. function-auto-ready
                                                       │
                                                       ▼
-                                            ┌─────────────────────┐
-                                            │ CronOperation       │
-                                            │ (Every 10 min)      │
-                                            │                     │
-                                            │ function-claude     │
-                                            │ (Claude AI)         │
-                                            └─────────────────────┘
+                CronOperation, every minute: function-claude reads the SQLInstance
                                                       │
                                                       ▼
-                                            ┌─────────────────┐
-                                            │ Scaling Actions │
-                                            │ + Audit Trail   │
-                                            └─────────────────┘
+                spec.parameters.instanceClass and the annotations intelligent-scaling/*
 ```
 
-### Component Integration
+## Not together with configuration-aws-database
 
-**1. Composition Pipeline**
-- **function-rds-metrics**: Fetches CloudWatch metrics (CPU, memory, IOPS, connections, storage)
-- Writes metrics to `status.performanceMetrics` for Operations consumption
-- **function-auto-ready**: Marks composition ready
+[configuration-aws-database](https://marketplace.upbound.io/configurations/upbound/configuration-aws-database) is another package that defines the same API, `sqlinstances.aws.platform.upbound.io`.
 
-**2. CronOperation (Scheduled Scaling)**
-- **function-claude**: Analyzes metrics from XR status every minute (demo frequency)
-- Makes scaling decisions using **Claude Haiku 4.5** (85%+ cost reduction vs Sonnet)
-- Only scales resources with `scale: me` label
-- Rate-limited to prevent scaling thrash
-- **Requires**: function-claude v0.4.0+ for reliable markdown handling
+- The two can't be installed on one control plane.
+- Don't replace one with the other while an `SQLInstance` exists. They compose the database under different names, so the `SQLInstance` gets a new, empty database, and **the old one is deleted without a final snapshot**.
 
-### Key Technical Challenges Solved
+## Before the first SQLInstance
 
-**1. Large YAML Handling**
-- **Problem**: Claude failed with empty tool parameters for complex observed resources
-- **Solution**: Increased `maxTokens` from 1024 → 8192 and refined prompt engineering
+| What | Where | Needed for |
+|---|---|---|
+| Crossplane v2.0.3 or later | | the package |
+| Secret `aws-creds`, key `credentials` | namespace `crossplane-system` | reading the metrics. **Without it the composition fails, and no database is created.** |
+| `ProviderConfig` (`aws.m.upbound.io/v1beta1`) named `default`, or as in `providerConfigName` | the `SQLInstance`'s namespace | creating the AWS resources |
+| `Network` (from [configuration-aws-network](https://marketplace.upbound.io/configurations/upbound/configuration-aws-network), which is installed as a dependency) | the `SQLInstance`'s namespace, and the same region | the subnets and the security group. `networkRef.id` is the `Network`'s `spec.parameters.id`. |
+| The Secret in `passwordSecretRef` | the `SQLInstance`'s namespace | the master password. With `autoGeneratePassword: true` it is created for you. |
+| Secret `claude`, key `ANTHROPIC_API_KEY` | namespace `crossplane-system` | scaling only |
+| Operations enabled in Crossplane | | scaling only |
 
-**2. Pipeline Context Flow**
-- **Problem**: function-claude wasn't receiving metrics from previous pipeline step
-- **Solution**: Extended input schema with `contextFields` parameter for generic context access
+The Secret `aws-creds` in `crossplane-system` is separate from the `ProviderConfig`: the metrics are read with the first, the database is created with the second. `aws-creds` holds an AWS credentials file whose `[default]` section has `aws_access_key_id` and `aws_secret_access_key` (and `aws_session_token` for temporary credentials), for an identity that may call `cloudwatch:GetMetricStatistics`. When AWS refuses these credentials, the metrics stay empty and the rest works.
 
-**3. Resource State Management**
-- **Problem**: First reconciliation had empty observed resources
-- **Solution**: Fallback logic to use desired resources when observed is empty
+Operations are an alpha feature of Crossplane, switched on with the argument `--enable-operations`. The Helm chart of Upbound Crossplane (UXP) sets it by default from v2.2 on. With an earlier version, with upstream Crossplane, or where you set the chart's `args` yourself, add it to `args`. Without it the `CronOperation` is installed and does nothing. To see the arguments that are set:
 
-**4. Schema Validation**
-- **Problem**: Returning full observed state caused resourceRefs uid schema errors
-- **Solution**: Prompt engineering to return only clean desired spec excluding system fields
-
-### Decision Making Process
-
-**Input**: Real CloudWatch metrics
-```yaml
-performanceMetrics:
-  metrics:
-    CPUUtilization: { value: 1.98, unit: "Percent" }
-    DatabaseConnections: { value: 0, unit: "Count" }
-    FreeStorageSpace: { value: 2775404544, unit: "Bytes" }
-    # ... other metrics
+```bash
+kubectl get deployment crossplane -n crossplane-system -o jsonpath='{.spec.template.spec.containers[0].args}'
 ```
 
-**AI Analysis**: Claude evaluates against thresholds
-- CPU >80% → scale up instance class
-- Memory <20% free → memory-optimized instance  
-- IOPS >80% → increase storage/instance
-- Connections >80% → larger instance
+## Quick start
 
-**Output**: Structured decision with audit trail
-```yaml
-status:
-  claudeDecision:
-    reasoning: "CPU utilization at 1.98% is well below 80% threshold..."
-    timestamp: "2025-07-29T22:05:18Z"
-```
+These steps create the examples, a network and a MariaDB database in `us-west-2`, in the namespace `database-team`.
 
-### Cost Expectations (Haiku Model)
+1. Install the package on a development control plane, here a local one in kind. For others, see [Deployment](#deployment).
 
-**AI inference costs at 1-minute schedule (demo)**:
-- ~$9.52/day per database
-- ~$285/month per database
-- ~$3,470/year per database
+   ```bash
+   up project run --local
+   ```
 
-**Production schedules** (cost scales with frequency):
-- 5-minute: ~$695/year per database
-- 10-minute: ~$347/year per database
-- 30-minute: ~$116/year per database
+2. Create the namespace and the AWS credentials, once for the metrics and once for the `ProviderConfig`:
 
-*Note: Costs include AI analysis only, not AWS infrastructure*
+   ```bash
+   kubectl apply -f examples/ns-database-team.yaml
+   kubectl create secret generic aws-creds -n crossplane-system --from-file=credentials=$HOME/.aws/credentials
+   kubectl create secret generic aws-creds -n database-team --from-file=credentials=$HOME/.aws/credentials
+   kubectl apply -f examples/providerconfig-aws-static.yaml
+   ```
 
-### Production Results
-- ✅ **End-to-end pipeline**: All components synced and ready
-- ✅ **Real-time decisions**: ~2-5 second analysis latency
-- ✅ **Cost-efficient AI**: ~$0.02-0.04 per scaling decision
-- ✅ **Audit compliance**: Full reasoning captured in XR status
-- ✅ **Safety**: Only scales up, prevents accidental downsizing
+   On an Upbound control plane, [examples/providerconfig-aws-oidc.yaml](/examples/providerconfig-aws-oidc.yaml) logs in without a key: put the ARN of your own role in it, and leave out the Secret in `database-team`. The Secret in `crossplane-system` is needed all the same.
 
-### Usage
-Deploy an intelligent scaling database:
+3. Create the network and the database:
+
+   ```bash
+   kubectl apply -f examples/network-rds-metrics.yaml
+   kubectl apply -f examples/mariadb-xr-rds-metrics.yaml
+   kubectl get sqlinstance -n database-team --watch
+   ```
+
+   The MariaDB example is made for the load test below: it is `publiclyAccessible`, and the network's security group lets every address reach the database port. [examples/postgres-xr-rds-metrics.yaml](/examples/postgres-xr-rds-metrics.yaml) is not publicly accessible.
+
+4. For scaling, add the API key. **From here on you pay Anthropic for a call every minute**, see [What it costs](#what-it-costs):
+
+   ```bash
+   kubectl create secret generic claude \
+     --from-literal=ANTHROPIC_API_KEY=your-api-key \
+     -n crossplane-system
+   ```
+
+## Using an SQLInstance
+
 ```yaml
 apiVersion: aws.platform.upbound.io/v1alpha1
 kind: SQLInstance
 metadata:
   name: my-intelligent-db
-  namespace: default
+  namespace: database-team  # the only namespace the operation scales in
   labels:
-    scale: me  # Enable CronOperation scaling
+    scale: me               # on one SQLInstance only
 spec:
   crossplane:
     compositionSelector:
@@ -143,157 +116,173 @@ spec:
     engineVersion: "10.11"
     storageGB: 20
     region: us-west-2
+    instanceClass: db.t3.micro
     networkRef:
-      id: my-network
+      id: rds-metrics-database-ai-scale
+    autoGeneratePassword: true
     passwordSecretRef:
       name: my-db-password
       key: password
-    # ... other parameters
 ```
 
-### Prerequisites
-1. **Claude API Secret**: Store Anthropic API key in control plane
-   ```bash
-   kubectl create secret generic claude \
-     --from-literal=ANTHROPIC_API_KEY=your-api-key \
-     -n crossplane-system
-   ```
+All fields are described in [/apis/definition.yaml](/apis/definition.yaml). The network is the one from the quick start. The MariaDB example has the label `scale: me` too: where both exist, remove it from one of them, or neither is scaled.
 
-2. **AWS Credentials**: Ensure CloudWatch metrics access for RDS monitoring
+**The name is the database's identifier in AWS.** It has to follow the RDS rules for identifiers, and it works once per AWS account and region: a second `SQLInstance` of that name, in another namespace or on another control plane, doesn't get a database of its own.
 
-**Current Status**: **Experimental** - Successfully proven concept with real infrastructure, ready for production validation and monitoring.
+**Deleting an `SQLInstance` deletes the database, without a final snapshot.** To keep the database in AWS, set `managementPolicies` to `["Create", "Observe", "Update", "LateInitialize"]` before you delete the `SQLInstance`.
 
-## Performance Testing (perftest)
+### Connecting to the database
 
-### How to Run Performance Tests
+The connection details are in the Secret `<SQLInstance name>-connection`, in the `SQLInstance`'s namespace:
 
-This repository includes automated scripts to validate the intelligent scaling system and trigger AI-driven scaling decisions.
+| Key | Value |
+|---|---|
+| `endpoint` | `host:port` |
+| `host` | Hostname |
+| `port` | Port |
+| `username` | Master username, `masteruser` |
+| `password` | Master password |
 
-#### Automated Load Test with Monitoring
-
-Use `perf-scale-demo.sh` for a complete end-to-end scaling demonstration:
+The Secret exists from the start, but a key is missing until its value is known. It is complete once the `SQLInstance` is Ready. The database in the instance is named `upbound`.
 
 ```bash
-# Run with defaults (rds-metrics-database-ai-mysql in database-team namespace)
+kubectl get secret my-intelligent-db-connection -n database-team -o jsonpath='{.data.password}' | base64 -d
+```
+
+### Metrics
+
+`function-rds-metrics` writes the CloudWatch metrics to the `SQLInstance`:
+
+```yaml
+status:
+  performanceMetrics:
+    databaseName: my-intelligent-db
+    region: us-west-2
+    timestamp: "2026-01-15T10:20:56Z"
+    metrics:
+      CPUUtilization:
+        value: 1.98
+        unit: Percent
+        timestamp: "2026-01-15T10:15:00Z"
+      # DatabaseConnections, FreeableMemory, FreeStorageSpace, ReadIOPS, WriteIOPS
+```
+
+They are read in `us-west-2` only, which is set in the composition. A database in another region works, but has no metrics, and nothing to be scaled by.
+
+```bash
+kubectl get sqlinstance my-intelligent-db -n database-team -o jsonpath='{.status.performanceMetrics}' | jq .
+```
+
+## Scaling
+
+The scaling is experimental: its thresholds are chosen for a demonstration, and the decision is a language model's. Everything about it is in [/operations/rds-intelligent-scaling-cron/operation.yaml](/operations/rds-intelligent-scaling-cron/operation.yaml), which is installed with the package.
+
+- **When:** every minute (`* * * * *`).
+- **What:** the one `SQLInstance` with the label `scale: me` in the namespace `database-team`. With none, or with more than one, the operation fails without asking the model, and nothing is scaled. It also fails every minute while the Secret `claude` is missing. The databases themselves aren't affected.
+- **Up:** CPU above 60 %, free memory below 15 %, or connections above 85 %.
+- **Down:** CPU below 20 %, free memory above 60 % and connections below 30 %, all of them for a sustained period.
+- **Between:** `db.t3.micro`, `db.t3.small`, `db.t3.medium` and `db.t3.large`.
+- **How often:** at least 5 minutes between two scalings.
+
+These are instructions in the prompt, which the model follows by its own judgement; no code enforces them. It gets only the latest value of each metric, and free memory in bytes and connections as a number, so the percentages of those two are its estimate.
+
+The operation changes `spec.parameters.instanceClass`. RDS applies the change immediately, not in a maintenance window, and the database is unavailable while it restarts on the new class. If you apply your manifest again with the old `instanceClass`, you set the class back.
+
+### Reading the decision
+
+The model's reasoning is in annotations of the `SQLInstance`:
+
+| Annotation | Value |
+|---|---|
+| `intelligent-scaling/last-scaled-decision` | The reasoning of the last decision, also when nothing was changed |
+| `intelligent-scaling/last-scaled` | The time of the last scaling |
+| `intelligent-scaling/last-analyzed` | The time of the last analysis that changed nothing |
+
+```yaml
+metadata:
+  annotations:
+    intelligent-scaling/last-analyzed: "2026-01-15T10:21:04Z"
+    intelligent-scaling/last-scaled-decision: "CPU utilization at 1.98% is well below the 60% threshold, already on db.t3.micro..."
+```
+
+```bash
+# The last decision
+kubectl get sqlinstance my-intelligent-db -n database-team -o jsonpath='{.metadata.annotations.intelligent-scaling/last-scaled-decision}'
+
+# The operation, and its latest runs
+kubectl get cronoperation rds-intelligent-scaling-cron
+kubectl get operations
+```
+
+Each decision replaces the one before. `status.claudeDecision` is part of the API, but nothing writes it.
+
+### What it costs
+
+Once the Secret `claude` exists and one `SQLInstance` matches, the operation calls Anthropic's paid API every minute, 1,440 times a day, whether or not there is anything to scale. What that costs depends on:
+
+- the **schedule**: every 10 minutes is a tenth of the calls;
+- the **model**, `claude-haiku-4-5`, and Anthropic's price for it;
+- the **tokens per call**: the prompt contains the whole `SQLInstance`, and the answer includes the reasoning.
+
+AWS charges for the database, more for a larger class, and for CloudWatch requests according to its own prices.
+
+To pay less, change `schedule` in `operations/rds-intelligent-scaling-cron/operation.yaml` and deploy your own build of the project. A schedule changed with `kubectl` doesn't last: the `CronOperation` belongs to the package, and Crossplane sets it back. To stop the calls, delete the Secret `claude` or remove the label `scale: me`.
+
+### Scaling on every change instead
+
+[examples/rds-intelligent-scaling-watch/operation.yaml](/examples/rds-intelligent-scaling-watch/operation.yaml) is a `WatchOperation` for the same purpose. It isn't installed with the package. It differs from the `CronOperation`:
+
+- It runs whenever any `SQLInstance` changes, in every namespace and with or without the label. New metrics in the status are a change too, and each run is a call to the paid API.
+- It only scales up: CPU above 85 %, free memory below 15 %, or connections above 85 %.
+- It names no model, so `function-claude` uses its default.
+
+## Load test
+
+Two scripts show the scaling at work, by default with the MariaDB example, `rds-metrics-database-ai-mysql` in `database-team`.
+
+`perf-scale-demo.sh` puts load on the database. It needs `kubectl` and `mysqlslap`, a MariaDB database that your machine can reach, and the class `db.t3.micro` to start from:
+
+```bash
+# The MariaDB example
 ./perf-scale-demo.sh
 
-# Custom SQLInstance name
-./perf-scale-demo.sh my-database
-
-# Custom SQLInstance and namespace
-./perf-scale-demo.sh my-database default
+# Another SQLInstance and namespace
+./perf-scale-demo.sh my-intelligent-db database-team
 ```
 
-**What it does**:
-- Automatically extracts connection details from the SQLInstance's connection secret
-- Launches 30 concurrent MySQL processes with intensive CPU load (BENCHMARK operations)
-- Monitors CPU utilization, instance class, and scaling decisions every 20 seconds
-- Automatically stops when scaling is detected or after 5 minutes
-- Cleans up all background processes on completion
+- It reads the connection details from the connection Secret and starts `mysqlslap` with 50 concurrent clients that run `BENCHMARK` queries.
+- Every 20 seconds it prints the CPU utilization, the instance class and the last decision.
+- It stops as soon as the class is no longer `db.t3.micro`, or after 5 minutes. The metrics cover 5 minutes, so the scaling can come later than that: run it again.
+- At the end it stops every `mysqlslap` process on your machine.
 
-**Expected timeline**:
-1. 30-60 seconds: CPU reaches 50%+ utilization
-2. 1-2 minutes: CloudWatch metrics update
-3. Next CronOperation run: Claude analyzes metrics and triggers scaling
-4. 5-10 minutes: Instance class upgrade completes
-
-#### Continuous Monitoring
-
-Use `simple-demo-scaling-monitor.sh` to watch scaling decisions in real-time:
+`simple-demo-scaling-monitor.sh` prints the CPU utilization, free memory, connections, instance class and all `intelligent-scaling/*` annotations until you press Ctrl+C. It needs `kubectl` and `yq`, and reads from the kubectl context named `upbound`; if yours has another name, change `CONTEXT` in the script:
 
 ```bash
-# Monitor with defaults (45-second refresh interval)
+# The MariaDB example, every 45 seconds
 ./simple-demo-scaling-monitor.sh
 
-# Custom SQLInstance name
-./simple-demo-scaling-monitor.sh my-database
-
-# Custom refresh interval (30 seconds)
-./simple-demo-scaling-monitor.sh my-database default 30
+# Another SQLInstance and namespace, every 30 seconds
+./simple-demo-scaling-monitor.sh my-intelligent-db database-team 30
 ```
 
-**What it displays**:
-- CPU utilization, free memory, and database connections
-- Current instance class
-- All `intelligent-scaling/*` annotations (last-scaled-decision, last-scaled-at, cooldown-until)
-- Refreshes continuously until stopped (Ctrl+C)
-
-#### Expected Behavior
-1. **CPU Spike**: Database CPU reaches 60%+ utilization (threshold for demo scaling)
-2. **Metrics Collection**: function-rds-metrics captures CloudWatch data in XR status
-3. **AI Analysis**: Claude Haiku evaluates metrics against thresholds
-4. **Scaling Decision**: Instance class upgraded (e.g., db.t3.micro → db.t3.small → db.t3.medium)
-5. **Cooldown Period**: 5-minute rate limit prevents scaling thrash
-6. **Performance Recovery**: CPU utilization drops after scaling completes
+When the load ends and the CPU utilization stays below 20 %, the operation can scale the database down again.
 
 ## Testing
 
-The configuration can be tested using:
+The configuration can be tested using the following commands. All need Docker; only the end-to-end tests need a control plane.
 
-- `up composition render --xrd=apis/definition.yaml apis/composition-rds-metrics.yaml examples/mariadb-xr-rds-metrics.yaml --function-credentials=tests/test-credentials.yaml` to render the composition
+- `up project build` to build the package
+- `up composition render --xrd=apis/definition.yaml apis/composition-rds-metrics.yaml examples/mariadb-xr-rds-metrics.yaml --function-credentials=tests/test-credentials.yaml` to render the composition. The credentials are the example key from AWS's documentation, so the metrics are empty.
 - `up test run tests/test-sqlinstance/` to run composition tests
-- `up test run tests/e2etest-sqlinstance/ --e2e` to run end-to-end tests
-
-## Crossplane v2.0 Operations
-
-This configuration includes **Crossplane Operations** for automated intelligent scaling using both scheduled and reactive patterns. Operations are automatically deployed with `up project run`.
-
-### CronOperation: Scheduled Scaling Analysis
-- **Schedule**: Every minute (`* * * * *`) for demo - adjust for production
-- **Target**: SQLInstance resources with `scale: me` label
-- **Purpose**: Regular scheduled analysis for predictable workloads
-- **Rate Limiting**: 5-minute cooldown between scaling actions
-- **Recommended production**: 5-10 minute intervals for cost optimization
-
-### Operation Features
-- **AI-Powered Decision Making**: Uses `upbound-function-claude` for intelligent scaling decisions
-- **Conservative Thresholds**: CPU >85%, Memory <15%, Connections >85%
-- **Instance Progression**: `db.t3.micro → db.t3.small → db.t3.medium → db.t3.large`
-- **Rate Limiting**: Annotations-based cooldown to prevent excessive scaling
-- **Audit Trail**: Full reasoning captured in resource annotations
-
-### Quick Start with Operations
-1. **Setup Claude API Secret**:
-   ```bash
-   kubectl create secret generic claude \
-     --from-literal=ANTHROPIC_API_KEY=your-api-key \
-     -n crossplane-system
-   ```
-
-2. **Deploy Configuration and Operations**:
-   ```bash
-   up project run  # Automatically includes operations/
-   ```
-
-3. **Deploy Example with Scaling Labels**:
-   ```bash
-   # Network dependency
-   kubectl apply -f examples/network-rds-metrics.yaml
-   
-   # Database with scaling enabled
-   kubectl apply -f examples/mariadb-xr-rds-metrics.yaml
-   ```
-
-4. **Monitor Operations**:
-   ```bash
-   # Check operation status
-   kubectl get cronoperation,watchoperation -n crossplane-system
-   
-   # Monitor operation executions
-   kubectl get operation -n crossplane-system --watch
-   ```
-
-### Example Resources for Operations Testing
-The configuration includes dedicated examples for operations testing:
-- `examples/network-rds-metrics.yaml`: Network setup for RDS metrics testing
-- `examples/mariadb-xr-rds-metrics.yaml`: MariaDB SQLInstance with `scale: me` label for operation targeting
-- `examples/postgres-xr-rds-metrics.yaml`: PostgreSQL SQLInstance for testing
+- `up test run tests/e2etest-sqlinstance/ --e2e` to run end-to-end tests. They create a network and two databases in AWS and delete them again, on an Upbound control plane that logs in with the role in [/tests/e2etest-sqlinstance/](/tests/e2etest-sqlinstance/): put your own there. They don't test metrics or scaling.
 
 ## Deployment
 
-- Execute `up project run` (automatically includes operations)
-- Alternatively, install the Configuration from the [Upbound Marketplace](https://marketplace.upbound.io/configurations/upbound/configuration-aws-database)
+- Execute `up project run`, which includes the operation. With `--local` it creates a local control plane in kind. On Upbound Cloud it pushes the package first: add `--repository` with a repository that you can push to.
+- Alternatively, install the Configuration from the [Upbound Marketplace](https://marketplace.upbound.io/configurations/upbound/configuration-aws-database-ai)
 - Check [examples](/examples/) for example XR(Composite Resource)
+
+The versions of the dependencies are in [/upbound.yaml](/upbound.yaml).
 
 ## Next steps
 
