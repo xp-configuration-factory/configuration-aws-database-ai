@@ -96,7 +96,7 @@ kubectl get instance.rds.aws.m.upbound.io -n database-team -l crossplane.io/comp
 kubectl get cronoperation,operation
 ```
 
-Operations are an alpha feature of Crossplane and need its argument `--enable-operations`, which the Upbound Crossplane chart sets by default from v2.2 on.
+Operations are an alpha feature of Crossplane and need its argument `--enable-operations`, which Upbound Crossplane (UXP) v2 sets by default. From v2.2 on it is in the default value of the chart's `args`, so whoever sets `args` has to keep it there. Upstream Crossplane needs it added.
 
 ## Another Package with the Same API
 

@@ -51,7 +51,7 @@ SQLInstance ──▶ composition
 
 The Secret `aws-creds` in `crossplane-system` is separate from the `ProviderConfig`: the metrics are read with the first, the database is created with the second. `aws-creds` holds an AWS credentials file whose `[default]` section has `aws_access_key_id` and `aws_secret_access_key` (and `aws_session_token` for temporary credentials), for an identity that may call `cloudwatch:GetMetricStatistics`. When AWS refuses these credentials, the metrics stay empty and the rest works.
 
-Operations are an alpha feature of Crossplane, switched on with the argument `--enable-operations`. The Helm chart of Upbound Crossplane (UXP) sets it by default from v2.2 on. With an earlier version, with upstream Crossplane, or where you set the chart's `args` yourself, add it to `args`. Without it the `CronOperation` is installed and does nothing. To see the arguments that are set:
+Operations are an alpha feature of Crossplane, switched on with the argument `--enable-operations`. Upbound Crossplane (UXP) v2 sets it by default. From v2.2 on it is part of the default value of the Helm chart's `args`, so if you set `args` yourself, keep it there. With upstream Crossplane, add it to the chart's `args`. Without it the `CronOperation` is installed and does nothing. To see the arguments that are set:
 
 ```bash
 kubectl get deployment crossplane -n crossplane-system -o jsonpath='{.spec.template.spec.containers[0].args}'
